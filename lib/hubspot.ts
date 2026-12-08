@@ -107,6 +107,30 @@ export const APPOINTMENT_DATE_PROPS = [...APPOINTMENT_STAGE_IDS].map(dateEntered
 export const QUOTED_DATE_PROPS = [...QUOTED_STAGE_IDS].map(dateEnteredProp)
 export const SCHEDULED_DATE_PROPS = [...SCHEDULED_STAGE_IDS].map(dateEnteredProp)
 
+// HubSpot rejects an ENTIRE search (400) when any filter names a property that
+// no longer exists — e.g. after a deal stage is deleted, its
+// hs_v2_date_entered_<stageId> property disappears. Filter search props
+// against the live deal schema (cached) before building filterGroups.
+let dealPropNamesCache: { names: Set<string>; at: number } | null = null
+const DEAL_PROP_CACHE_MS = 10 * 60 * 1000
+
+export async function existingDealProps(token: string, props: string[]): Promise<string[]> {
+  try {
+    if (!dealPropNamesCache || Date.now() - dealPropNamesCache.at > DEAL_PROP_CACHE_MS) {
+      const data = await hsFetch<{ results: { name: string }[] }>("/crm/v3/properties/deals", { token })
+      dealPropNamesCache = { names: new Set(data.results.map((r) => r.name)), at: Date.now() }
+    }
+    const names = dealPropNamesCache.names
+    const kept = props.filter((p) => names.has(p))
+    if (kept.length < props.length) {
+      console.warn("[hubspot] skipping missing deal properties:", props.filter((p) => !names.has(p)))
+    }
+    return kept
+  } catch {
+    return props
+  }
+}
+
 // True if the deal ever entered any of the given stages (per stage history).
 export function enteredAnyStage(deal: HubSpotDeal, stageIds: Set<string>): boolean {
   for (const id of stageIds) {

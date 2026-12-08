@@ -7,6 +7,7 @@ import {
   dealAmount,
   APPOINTMENT_DATE_PROPS,
   QUOTED_DATE_PROPS,
+  existingDealProps,
 } from "@/lib/hubspot"
 import { resolveRange, type RangeKey } from "@/lib/date-ranges"
 
@@ -80,18 +81,18 @@ export async function computeWindowMetrics(token: string, fromMs: number, toMs: 
   // Appointments = deals that entered an appointment stage in the window. The 5
   // appointment date props fit within HubSpot's 5-filterGroup cap, and an OR'd
   // search returns the distinct deal count directly.
-  const appointments = await countSearch(
-    token,
-    "deals",
-    APPOINTMENT_DATE_PROPS.map((p) => rangeGroup(p, fromMs, toMs)),
-  )
+  const apptProps = await existingDealProps(token, APPOINTMENT_DATE_PROPS)
+  const appointments = apptProps.length
+    ? await countSearch(token, "deals", apptProps.map((p) => rangeGroup(p, fromMs, toMs)))
+    : 0
 
   // Quotes = deals that entered a quoted stage in the window. There are 17
   // quoted date props — more than the 5-group cap — so search in chunks of 5
   // and union the deal ids to dedupe deals whose stage props span chunks.
+  const quotedProps = await existingDealProps(token, QUOTED_DATE_PROPS)
   const quoteIds = new Set<string>()
-  for (let i = 0; i < QUOTED_DATE_PROPS.length; i += 5) {
-    const chunk = QUOTED_DATE_PROPS.slice(i, i + 5).map((p) => rangeGroup(p, fromMs, toMs))
+  for (let i = 0; i < quotedProps.length; i += 5) {
+    const chunk = quotedProps.slice(i, i + 5).map((p) => rangeGroup(p, fromMs, toMs))
     const ids = await collectDealIds(token, chunk)
     for (const id of ids) quoteIds.add(id)
   }

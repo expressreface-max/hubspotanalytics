@@ -10,6 +10,7 @@ import {
   dateEnteredProp,
   APPOINTMENT_STAGE_IDS,
   APPOINTMENT_DATE_PROPS,
+  existingDealProps,
   QUOTED_STAGE_IDS,
   enteredAnyStage,
   HubSpotError,
@@ -156,7 +157,7 @@ export async function POST(req: Request) {
   try {
     // Appointment-centric: filter deals by the date they entered an appointment
     // stage within the range (one OR'd filterGroup per appt stage-entered prop).
-    const apptGroups = APPOINTMENT_DATE_PROPS.map((prop) => ({
+    const apptGroups = (await existingDealProps(token, APPOINTMENT_DATE_PROPS)).map((prop) => ({
       filters: [
         { propertyName: prop, operator: "GTE", value: String(fromMs) },
         { propertyName: prop, operator: "LTE", value: String(toMs) },

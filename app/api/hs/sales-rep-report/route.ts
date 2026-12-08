@@ -10,6 +10,7 @@ import {
   dateEnteredProp,
   APPOINTMENT_STAGE_IDS,
   APPOINTMENT_DATE_PROPS,
+  existingDealProps,
   QUOTED_STAGE_IDS,
   enteredAnyStage,
   HubSpotError,
@@ -105,7 +106,7 @@ export async function POST(req: Request) {
     // an appointment stage (hs_v2_date_entered_<apptStageId>) within the range,
     // NOT by create/close date. One filterGroup per appointment stage id (OR'd
     // by HubSpot), which returns any deal that entered an appt stage in-window.
-    const apptGroups = APPOINTMENT_DATE_PROPS.map((prop) => ({
+    const apptGroups = (await existingDealProps(token, APPOINTMENT_DATE_PROPS)).map((prop) => ({
       filters: [
         { propertyName: prop, operator: "GTE", value: String(fromMs) },
         { propertyName: prop, operator: "LTE", value: String(toMs) },

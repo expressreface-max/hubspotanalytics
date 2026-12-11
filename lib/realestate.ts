@@ -124,6 +124,14 @@ async function ensureTable(): Promise<void> {
       fetched_at TIMESTAMPTZ NOT NULL DEFAULT now()
     )
   `
+  // Server-only cache of customer property/owner data: never readable through the public Data API.
+  await sql`
+    DO $$ BEGIN
+      IF NOT (SELECT relrowsecurity FROM pg_class WHERE oid = 'public.customer_property_enrichment'::regclass) THEN
+        ALTER TABLE public.customer_property_enrichment ENABLE ROW LEVEL SECURITY;
+      END IF;
+    END $$
+  `
   _tableEnsured = true
 }
 

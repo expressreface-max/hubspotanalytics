@@ -63,6 +63,11 @@ try {
     create index if not exists open_quote_scans_deal_idx
       on open_quote_scans (deal_id, created_at desc)
   `
+  // Server-only tables: RLS on with no policies blocks the public Data API; the app connects as postgres.
+  for (const t of ["sales_manager_metrics", "sales_manager_snapshots", "open_quote_scans"]) {
+    await sql.unsafe(`alter table public.${t} enable row level security`)
+    await sql.unsafe(`revoke all on public.${t} from anon, authenticated`)
+  }
   console.log("sales_manager_metrics + sales_manager_snapshots + open_quote_scans ready.")
 } catch (err) {
   console.error("DDL failed:", err.message)

@@ -26,20 +26,10 @@ export function readWatchErrors(value: unknown): string[] {
   return errors
 }
 
-export async function readWatch(): Promise<WatchData> {
-  const rows = await sql`select i.payload,i.status,i.snoozed_until,i.updated_at,
-    a.action,a.note,a.actor,a.at as action_at from sales_watch_items i
-    left join lateral(select action,note,actor,at from sales_watch_actions
-      where item_id=i.id order by at desc,id desc limit 1) a on true
-    order by i.updated_at desc,i.id`
+// Latest run status only. Used by the scheduled tick, which never needs item payloads.
+export async function readWatchSummary(): Promise<{ run: WatchRun | null, lastCompleteAt: string | null, gaps: { count: number, error: string }[] }> {
   const [r] = await sql`select * from sales_watch_runs order by started_at desc limit 1`
   const [last] = await sql`select max(finished_at) as at from sales_watch_runs where status = 'complete'`
-  const [inventoryRun]=await sql`select id,started_at from sales_watch_runs where discovery_complete=true order by started_at desc limit 1`
-  const inventory=inventoryRun?await sql`select kind,payload from sales_watch_inventory where run_id=${inventoryRun.id} order by payload->>'name',deal_id`:[]
-  const blocked=await sql`select customer_key from sales_watch_preferences where do_not_call=true`
-  const noCall=new Set(blocked.map(r=>r.customer_key))
-  const held=await sql`select customer_key from sales_watch_assessments where decision in ('wait','no_contact')`
-  const salesHeld=new Set(held.map(r=>r.customer_key))
   const gaps = r ? await sql`select count(*)::int as count, error from sales_watch_queue
     where run_id=${r.id} and error is not null group by error order by count(*) desc` : []
   let run: WatchRun | null = null
@@ -55,6 +45,22 @@ export async function readWatch(): Promise<WatchData> {
       errors: readWatchErrors(r.errors), trigger: r.trigger, discoveryComplete: r.discovery_complete,
     }
   }
+  return { run, lastCompleteAt: last?.at ? new Date(last.at).toISOString() : null, gaps: gaps.map(g => ({ count: g.count, error: g.error })) }
+}
+
+export async function readWatch(): Promise<WatchData> {
+  const rows = await sql`select i.payload,i.status,i.snoozed_until,i.updated_at,
+    a.action,a.note,a.actor,a.at as action_at from sales_watch_items i
+    left join lateral(select action,note,actor,at from sales_watch_actions
+      where item_id=i.id order by at desc,id desc limit 1) a on true
+    order by i.updated_at desc,i.id`
+  const { run, lastCompleteAt, gaps } = await readWatchSummary()
+  const [inventoryRun]=await sql`select id,started_at from sales_watch_runs where discovery_complete=true order by started_at desc limit 1`
+  const inventory=inventoryRun?await sql`select kind,payload from sales_watch_inventory where run_id=${inventoryRun.id} order by payload->>'name',deal_id`:[]
+  const blocked=await sql`select customer_key from sales_watch_preferences where do_not_call=true`
+  const noCall=new Set(blocked.map(r=>r.customer_key))
+  const held=await sql`select customer_key from sales_watch_assessments where decision in ('wait','no_contact')`
+  const salesHeld=new Set(held.map(r=>r.customer_key))
   return {
     items: rows.map(r => {
       const payload = readWatchJson<WatchItem>(r.payload)
@@ -66,7 +72,7 @@ export async function readWatch(): Promise<WatchData> {
         updatedAt: new Date(r.updated_at).toISOString(),
         ...(r.action_at ? {lastDisposition:{action:r.action,note:r.note,actor:r.actor,at:new Date(r.action_at).toISOString()}} : {}) }
     }),
-    run, lastCompleteAt: last?.at ? new Date(last.at).toISOString() : null,
+    run, lastCompleteAt,
     enabled: process.env.SALES_WATCH_ENABLED === "true",
     readOnly: watchReadOnly(),
     inventoryAt:inventoryRun?new Date(inventoryRun.started_at).toISOString():null,

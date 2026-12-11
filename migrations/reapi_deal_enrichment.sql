@@ -90,3 +90,8 @@ CREATE TABLE IF NOT EXISTS reapi_enrichment_runs (
   errors INTEGER DEFAULT 0,
   notes TEXT
 );
+
+-- Server-only tables: RLS on with no policies blocks the public Data API; the app connects as postgres.
+ALTER TABLE reapi_deal_enrichment ENABLE ROW LEVEL SECURITY;
+ALTER TABLE reapi_enrichment_runs ENABLE ROW LEVEL SECURITY;
+REVOKE ALL ON reapi_deal_enrichment, reapi_enrichment_runs FROM anon, authenticated;

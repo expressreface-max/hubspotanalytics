@@ -71,7 +71,8 @@ try {
   `
   await sql`alter table public.advertising_spend enable row level security`
   await sql`drop policy if exists "read advertising spend" on public.advertising_spend`
-  await sql`create policy "read advertising spend" on public.advertising_spend for select using (true)`
+  // No public read policy: the dashboard reads spend server-side as postgres.
+  await sql`revoke all on public.advertising_spend from anon, authenticated`
 
   for (const [month, digital, television, print] of seed) {
     await sql`

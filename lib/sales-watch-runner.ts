@@ -7,7 +7,7 @@ import { discoverTargets, watchContext, type WatchContext } from "@/lib/sales-wa
 import { analysisSchema, WATCH_SYSTEM, QUOTE_SYSTEM, verifiedSignals, routeFor, WatchValidationError } from "@/lib/sales-watch-analysis"
 import { pacificDate, type WatchItem, type PipelineRecord } from "@/lib/sales-watch"
 import { REVIEW_LABELS } from "@/lib/sales-watch-policy"
-import { readWatch, readWatchErrors, readWatchJson, watchReadOnly } from "@/lib/sales-watch-store"
+import { readWatch, readWatchSummary, readWatchErrors, readWatchJson, watchReadOnly } from "@/lib/sales-watch-store"
 
 class WatchAnalysisError extends Error {}
 
@@ -45,7 +45,15 @@ export async function analyzeWatchContext(ctx: WatchContext, selection = pickAna
 
 // Entire feature is off until migration + controlled canary + explicit activation.
 // Lock lasts longer than the route's 300s execution limit; expired leases recover.
-export async function runWatch(token: string, trigger: "nightly" | "manual", { allowNewRun = true } = {}) {
+// light: scheduled ticks only need run status. Loading every item payload on each
+// 5-minute tick (most of which are idle) was the project's main database egress.
+type WatchOptions = { allowNewRun?: boolean }
+type FullResult = { busy: boolean } & Awaited<ReturnType<typeof readWatch>>
+type LightResult = { busy: boolean } & Awaited<ReturnType<typeof readWatchSummary>>
+export async function runWatch(token: string, trigger: "nightly" | "manual", options?: WatchOptions & { light?: false }): Promise<FullResult>
+export async function runWatch(token: string, trigger: "nightly" | "manual", options: WatchOptions & { light: true }): Promise<LightResult>
+export async function runWatch(token: string, trigger: "nightly" | "manual", { allowNewRun = true, light = false }: WatchOptions & { light?: boolean } = {}): Promise<FullResult | LightResult> {
+  const result = async () => light ? await readWatchSummary() : await readWatch()
   if (watchReadOnly()) throw new Error("Sales Watch is read-only outside production.")
   if (process.env.SALES_WATCH_ENABLED !== "true") throw new Error("Sales Watch is not activated. Complete rollout checks first.")
   const holder = randomUUID()
@@ -53,7 +61,7 @@ export async function runWatch(token: string, trigger: "nightly" | "manual", { a
     values ('worker',${holder},now() + interval '6 minutes')
     on conflict (name) do update set holder=excluded.holder, expires_at=excluded.expires_at
     where sales_watch_lock.expires_at < now() returning holder`
-  if (!acquired.length) return { busy: true, ...(await readWatch()) }
+  if (!acquired.length) return { busy: true, ...(await result()) }
   const deadline = Date.now() + 230000
   let runId: string | undefined
   try {
@@ -63,10 +71,10 @@ export async function runWatch(token: string, trigger: "nightly" | "manual", { a
         select 1 from sales_watch_queue q where q.run_id=sales_watch_runs.id and q.status != 'done' and q.attempts < 3
       )) order by started_at limit 1`
     if (!run) {
-      if (!allowNewRun) return { busy: false, ...(await readWatch()) }
+      if (!allowNewRun) return { busy: false, ...(await result()) }
       if (trigger === "nightly") {
         const [today] = await sql`select id from sales_watch_runs where day_key=${pacificDate()} and trigger='nightly'`
-        if (today) return { busy: false, ...(await readWatch()) }
+        if (today) return { busy: false, ...(await result()) }
       } else {
         const [recent] = await sql`select id from sales_watch_runs where started_at > now() - interval '15 minutes' limit 1`
         if (recent) throw new Error("A run just completed. Wait 15 minutes before starting another full refresh.")
@@ -195,7 +203,7 @@ export async function runWatch(token: string, trigger: "nightly" | "manual", { a
     const complete = counts.remaining===0 && counts.gaps===0 && errors.length===0
     await sql`update sales_watch_runs set status=${complete ? "complete" : "partial"},
       finished_at=now(), errors=${sql.json(errors)} where id=${run.id}`
-    return { busy:false, ...(await readWatch()) }
+    return { busy:false, ...(await result()) }
   } catch {
     if (runId) await sql`update sales_watch_runs set status='failed',finished_at=now(),
       errors='["Run failed or discovery incomplete. Check credentials, migration, scopes, search limits and runtime logs."]'::jsonb where id=${runId}`

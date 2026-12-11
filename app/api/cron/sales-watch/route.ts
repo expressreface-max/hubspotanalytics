@@ -15,7 +15,7 @@ export async function GET(req: Request) {
   try {
     // Vercel schedules in UTC; gate new daily runs by Pacific local time instead.
     // Existing work resumes all day, including before the next 00:15 kickoff.
-    const result = await runWatch(token,"nightly",{allowNewRun:canStartNightlyWatch()})
+    const result = await runWatch(token,"nightly",{allowNewRun:canStartNightlyWatch(),light:true})
     // Log health metadata only, not customer content.
     console.info("sales-watch",JSON.stringify({run:result.run?.id,status:result.run?.status,done:result.run?.done,total:result.run?.total}))
     return NextResponse.json({busy:result.busy,run:result.run})
